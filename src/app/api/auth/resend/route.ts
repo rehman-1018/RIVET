@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { serverClient } from '@/lib/supabase/server';
 import { appBaseUrl, supabaseConfigured } from '@/lib/env';
-import { checkRateLimit, clientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitDistributed, clientIpFromHeaders } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
   if (!supabaseConfigured()) {
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   }
 
   const ip = clientIpFromHeaders(req.headers, 'api-resend');
-  const rl = checkRateLimit(`api-resend:${ip}:${parsed.data.email.toLowerCase()}`, { limit: 4, windowMs: 10 * 60_000 });
+  const rl = await checkRateLimitDistributed(`api-resend:${ip}:${parsed.data.email.toLowerCase()}`, { limit: 4, windowMs: 10 * 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Please wait ${rl.retryAfterSec}s before retrying.` },

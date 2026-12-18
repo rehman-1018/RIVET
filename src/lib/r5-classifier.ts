@@ -146,7 +146,7 @@ const POS_EMOJI_TEST_RE = /[\u{1F44D}\u{1F60A}\u{1F60D}\u{1F525}\u2764\u2B50\u{1
 const OTHER_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu;
 
 const CRITICAL_HARM_RE =
-  /\b(?:hospital\w*|sick|food\s*poison\w*|poisoning|injur\w*|stitch\w*|doctor\w*|allergic\s*reaction|reaction|rash\w*|anaphyl\w*|swelling|vomit\w*|diarrh\w*|stomach\s*(?:infection|pain|upset)|pot\s*bighad\w*|potala\s*infection|beemar\w*|bimar\w*|vaanthi|aajari|assault\w*|molest\w*|threaten\w*|fainted|electric\s*shock|short\s*circuit|bleed\w*|fractur\w*|fell\s*down)\b/i;
+  /\b(?:hospital\w*|sick|food\s*poison\w*|poisoning|injur\w*|stitch\w*|doctor\w*|allergic\s*reaction|reaction|rash\w*|anaphyl\w*|swelling|vomit\w*|diarrh\w*|stomach\s*(?:infection|pain|upset)|pot\s*bighad\w*|potala\s*infection|beemar\w*|bimar\w*|vaanthi|aajari|assault\w*|molest\w*|threaten\w*|fainted|electric\s*shock|electrocut\w*|short\s*circuit|sparking|gas\s*leak|fire\b|smoke\b|collapse\w*|ceiling\s*fell|knife|weapon|stampede|bleed\w*|fractur\w*|fell\s*down)\b/i;
 const NEGATION_WINDOW_RE = /\b(?:no|not|never|without|nobody|zero|nahi|nhi|illa)\s+$/i;
 
 const GENERIC_RANT_RE =
@@ -170,7 +170,7 @@ const ISSUE_CUES: readonly CueRule[] = [
   { id: 'IT05', rx: /\b(?:salary|sambalam|pagar|weekly off|incentive|overtime|uniform|shift allowance)\b/i, label: 'staff welfare cue' },
   { id: 'IT06', rx: /\b(?:cockroach\w*|karappan|jhur|\brats?\b|chuh\w*|undir|\beli\b|flies|makkhi|mashya|pest\w*|filth\w*|unhygien\w*|hygiene|dirty|washroom|toilet smell|foul\s*smell|badbu|naatram|ghaan)\b/i, label: 'hygiene/pest cue' },
   { id: 'IT07', rx: /\b(?:carton|clutter|untidy|messy?|bikhr\w*|pasara|kalanju|trolley|unlabelled shelf|aisle block)\b/i, label: 'store upkeep/clutter cue' },
-  { id: 'IT08', rx: /\b(?:wet floor|geela|fisal|vazhuk|ghasar|slip(?:ped|pery)?|loose wire|exposed wir\w*|shock|current|fire exit|falling stock|broken glass|no caution)\b/i, label: 'physical safety hazard' },
+  { id: 'IT08', rx: /\b(?:wet floor|geela|fisal|vazhuk|ghasar|slip(?:ped|pery)?|loose wire|exposed wir\w*|shock|current|sparking|heavy\s*smoke|gas\s*leak|fire\b|collapse\w*|ceiling\s*fell|fire exit|falling stock|broken glass|no caution)\b/i, label: 'physical safety hazard' },
   { id: 'IT09', rx: /\b(?:roof leak|water leak|drip(?:ping)?|seepage|seelan|ceiling|chhat|tapak|ozhug|bucket)\b/i, label: 'roof/ceiling leak cue' },
   { id: 'IT10', rx: /\b(?:refrigerat\w*|fridge|freez\w*|frzr|chiller|cold.?chain|thaw\w*|melt\w*|pighal|urugi|vitalun|not cool(?:ing)?|warm milk|curd sour|14 degrees)\b/i, label: 'refrigeration/cold-chain cue' },
   { id: 'IT11', rx: /\b(?:aircon|\bac\b|lift|escalator|weighing scale|card machine|pos down|billing machine|lights?\b|printer|no cooling ac)\b/i, label: 'equipment breakdown cue' },
@@ -542,8 +542,10 @@ export function classifyWithR5Artifact(
 
     const pSev = softmax(sevLogits);
     let sevIdx = 0;
-    if (floor === 'high') {
-      sevIdx = hasUnnegatedHarm(rawText) || safetyRisk(rawText) || pSev[3] >= 0.55 ? 3 : 2;
+    if (hasUnnegatedHarm(rawText) || safetyRisk(rawText)) {
+      sevIdx = 3;
+    } else if (floor === 'high') {
+      sevIdx = pSev[3] >= 0.55 ? 3 : 2;
     } else if (floor === 'medium') {
       sevIdx = pSev[2] > pSev[1] ? 2 : 1;
     } else {

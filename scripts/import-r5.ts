@@ -3,12 +3,13 @@
  * Repeatable, batched R5 dataset importer into Supabase R5 tables (strictly service-role CLI).
  * Usage: npx tsx scripts/import-r5.ts --data <path-to-R5-data-folder>
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { adminClient, loadStores, persistBatch } from '../src/db';
 import { DEFAULT_CONFIG, processFeedback, toBatchPayload } from '../src/pipeline';
 import {
   importR5DatasetBatched,
+  parseR5EmergingFlagsCsv,
   parseR5FeedbackCsv,
   parseR5TrainingLabelsCsv,
   parseStoreMasterCsv,
@@ -33,9 +34,15 @@ async function main() {
   const feedback = parseR5FeedbackCsv(readFileSync(join(dir, 'feedback.csv'), 'utf8'), stores, weeks);
   const rawById = new Map(feedback.map((f) => [f.feedback_id, { week_index: f.week_index }]));
   const labels = parseR5TrainingLabelsCsv(readFileSync(join(dir, 'feedback_labels_train.csv'), 'utf8'), rawById);
+  const flagsCandidate = existsSync(join(dir, 'R5_emerging_flags.csv'))
+    ? join(dir, 'R5_emerging_flags.csv')
+    : existsSync(join(dir, '..', 'submission', 'R5_emerging_flags.csv'))
+      ? join(dir, '..', 'submission', 'R5_emerging_flags.csv')
+      : null;
+  const flags = flagsCandidate ? parseR5EmergingFlagsCsv(readFileSync(flagsCandidate, 'utf8')) : [];
 
   const c = adminClient();
-  const summary = await importR5DatasetBatched(c, { stores, weeks, feedback, labels }, 500);
+  const summary = await importR5DatasetBatched(c, { stores, weeks, feedback, labels, flags }, 500);
 
   let opsSaved = 0;
   let opsIncidents = 0;

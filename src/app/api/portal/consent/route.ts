@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { serverClient } from '@/lib/supabase/server';
 import { currentProfile, getAuthUser } from '@/lib/permissions';
 import { supabaseConfigured } from '@/lib/env';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitDistributed } from '@/lib/rate-limit';
 
 const ConsentSchema = z.object({
   smsOptIn: z.boolean(),
@@ -23,7 +23,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Customer profile required.' }, { status: 403 });
   }
 
-  const rl = checkRateLimit(`portal-consent:${profile.id}`, { limit: 20, windowMs: 10 * 60_000 });
+  const rl = await checkRateLimitDistributed(`portal-consent:${profile.id}`, { limit: 20, windowMs: 10 * 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Please wait ${rl.retryAfterSec}s before updating SMS preferences again.` },

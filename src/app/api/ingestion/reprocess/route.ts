@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { serverClient } from '@/lib/supabase/server';
 import { authorize } from '@/lib/permissions';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitDistributed } from '@/lib/rate-limit';
 import { adminClient, BULK_ADMIN_TIMEOUT_MS } from '@/db';
 import { classifyR5Feedback, R5_MODEL_VERSION } from '@/lib/r5-classifier';
 
@@ -16,7 +16,7 @@ export async function POST() {
   const auth = await authorize(sb, 'ingest');
   if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 403 });
 
-  const rl = checkRateLimit(`reprocess:${auth.user.id}`, { limit: 20, windowMs: 10 * 60_000 });
+  const rl = await checkRateLimitDistributed(`reprocess:${auth.user.id}`, { limit: 20, windowMs: 10 * 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Reprocess rate limit reached. Retry in ${rl.retryAfterSec}s.` },

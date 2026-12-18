@@ -3,7 +3,7 @@ import { serverClient } from '@/lib/supabase/server';
 import { adminClient } from '@/db';
 import { currentProfile, getAuthUser } from '@/lib/permissions';
 import { supabaseConfigured } from '@/lib/env';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitDistributed } from '@/lib/rate-limit';
 import { submitCustomerFeedback } from '@/lib/portal-feedback';
 import { isSchemaMissingError } from '@/lib/users';
 
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
   const gate = await requireApprovedCustomer();
   if (!gate.ok) return gate.response;
 
-  const rl = checkRateLimit(`portal-sub:${gate.profile.id}`, { limit: 15, windowMs: 10 * 60_000 });
+  const rl = await checkRateLimitDistributed(`portal-sub:${gate.profile.id}`, { limit: 15, windowMs: 10 * 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Rate limit reached. Please wait ${rl.retryAfterSec}s.` },

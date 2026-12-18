@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { adminClient } from '@/db';
 import { supabaseConfigured } from '@/lib/env';
-import { checkRateLimit, clientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitDistributed, clientIpFromHeaders } from '@/lib/rate-limit';
 import { normalizeTrackingCode, postCustomerTrackingQuery } from '@/lib/customer-tracking';
 
 const TrackMessageSchema = z.object({
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
 
   const ip = clientIpFromHeaders(req.headers);
   const codeNorm = normalizeTrackingCode(parsed.data.trackingId);
-  const rl = checkRateLimit(`track-msg:${ip}:${codeNorm}`, { limit: 12, windowMs: 10 * 60_000 });
+  const rl = await checkRateLimitDistributed(`track-msg:${ip}:${codeNorm}`, { limit: 12, windowMs: 10 * 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Please wait ${rl.retryAfterSec}s before sending another message.` },

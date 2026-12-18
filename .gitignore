@@ -5,7 +5,6 @@ out
 .venv
 .supabase
 backups/
-data/
 models/
 # local environment (never commit)
 .env

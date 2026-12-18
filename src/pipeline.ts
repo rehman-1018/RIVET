@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { decidePriority, safetyRisk, type Priority, type Factor } from './lib/priority';
 import { normalize, detectLanguage, classify, assessSeverity, similarity, baseline, detectSignal, type Category, type Severity, type Baseline } from './engine';
 import { classifyR5Feedback } from './lib/r5-classifier';
-import { mapR5ChannelToLegacy, type R5IssueTypeId, type R5OwnerFunction } from './lib/r5-taxonomy';
+import { getTaxonomyEntry, mapR5ChannelToLegacy, type R5IssueTypeId, type R5OwnerFunction } from './lib/r5-taxonomy';
 import { CATEGORY_LABEL } from './lib/category-labels';
 
 export { CATEGORY_LABEL };
@@ -91,9 +91,10 @@ export function processFeedback(rows: unknown[], stores: StoreRef[], cfg: Config
     seen.add(content_hash);
     const cls = classify(d.text); const rating = d.rating ?? null;
     const r5 = classifyR5Feedback({ text: d.text, channel: d.channel, rating, storeCode: d.store_code, stores });
+    const taxDept = cfg.routing === DEFAULT_ROUTING ? getTaxonomyEntry(r5.issue_type_id)?.legacy_department : undefined;
     items.push({ index, external_id: d.external_id, store_code: d.store_code, region: st.region, channel: d.channel, original_text: d.text,
       normalized_text: normalized, language: detectLanguage(d.text), rating, ts, t, category: cls.category, confidence: cls.confidence,
-      severity: assessSeverity(d.text, cls.category), actionable: actionability(cls.category, cls.confidence, rating), department: cfg.routing[cls.category],
+      severity: assessSeverity(d.text, cls.category), actionable: actionability(cls.category, cls.confidence, rating), department: taxDept ?? cfg.routing[cls.category],
       content_hash, duplicate_hash: null, evidence: false,
       issue_type_id: r5.issue_type_id, owner_function: r5.owner_function, actionable_flag: r5.actionable_flag,
       model_version: r5.model_version, prediction_evidence: r5.evidence });
@@ -178,7 +179,7 @@ export function processFeedback(rows: unknown[], stores: StoreRef[], cfg: Config
     incidents.push({
       dedupe_key: `${first.store_code}|${first.category}|${new Date(first.t).toISOString().slice(0, 10)}`,
       title: `${CATEGORY_LABEL[first.category]} — ${st.store_name}`, category: first.category, severity: sev, confidence,
-      store_code: first.store_code, region: first.region, department: cfg.routing[first.category], status: 'new',
+      store_code: first.store_code, region: first.region, department: first.department, status: 'new',
       first_detected_at: first.ts, last_observed_at: cl[n - 1].ts, incident_created_at: cl[createdIdx].ts,
       baseline_count: Math.round(best!.expected * 1000) / 1000, observed_count: n, anomaly_score: anomaly, corroboration_score: Math.round(corr * 1000) / 1000,
       is_signal: firstFire >= 0, signal_detected_at: sigT === null ? null : new Date(sigT).toISOString(),

@@ -45,9 +45,11 @@ const SAMPLES = [
 export function IngestionClient({
   canIngest,
   dbR5Status = null,
+  dbR5FlagsCount = null,
 }: {
   canIngest: boolean;
   dbR5Status?: { archiveCount: number; labelsCount: number; operationalR5Count: number } | null;
+  dbR5FlagsCount?: number | null;
 }) {
   const locale = useRivetLocale();
   const tr = getTranslations(locale);
@@ -71,14 +73,16 @@ export function IngestionClient({
   const R5_CHUNK = 500;
 
   interface R5Checkpoint {
-    stage: 'r5_chunk' | 'labels_chunk' | 'ops_chunk';
+    stage: 'r5_chunk' | 'labels_chunk' | 'ops_chunk' | 'flags_chunk';
     offset: number;
     totalRows: number;
     totalLabels: number;
+    totalFlags?: number;
     storesUpserted: number;
     archiveCommitted: number;
     labelsCommitted: number;
     opsCommitted: number;
+    flagsCommitted?: number;
     opsSaved: number;
     opsIncidents: number;
   }
@@ -93,14 +97,24 @@ export function IngestionClient({
         const totalBatches =
           Math.ceil(cp.totalRows / R5_CHUNK) +
           Math.ceil((cp.totalLabels ?? 0) / R5_CHUNK) +
-          Math.ceil(cp.totalRows / R5_CHUNK);
+          Math.ceil(cp.totalRows / R5_CHUNK) +
+          Math.ceil((cp.totalFlags ?? 0) / R5_CHUNK);
         const doneBatches =
           Math.floor((cp.archiveCommitted ?? 0) / R5_CHUNK) +
           Math.floor((cp.labelsCommitted ?? 0) / R5_CHUNK) +
-          Math.floor((cp.opsCommitted ?? 0) / R5_CHUNK);
+          Math.floor((cp.opsCommitted ?? 0) / R5_CHUNK) +
+          Math.floor((cp.flagsCommitted ?? 0) / R5_CHUNK);
         setR5Percent(totalBatches > 0 ? Math.min(99, Math.round((doneBatches / totalBatches) * 100)) : 0);
+        const stageText =
+          cp.stage === 'r5_chunk'
+            ? 'Step 1/4 Archive'
+            : cp.stage === 'labels_chunk'
+              ? 'Step 2/4 Labels'
+              : cp.stage === 'ops_chunk'
+                ? 'Step 3/4 Store Incidents'
+                : 'Step 4/4 Emerging Flags';
         setR5Status(
-          `Paused checkpoint at ${cp.stage === 'r5_chunk' ? 'Step 1/3 Archive' : cp.stage === 'labels_chunk' ? 'Step 2/3 Labels' : 'Step 3/3 Store Incidents'} (offset ${cp.offset.toLocaleString()}). Archive committed: ${(cp.archiveCommitted ?? 0).toLocaleString()} / ${cp.totalRows.toLocaleString()}; Incidents synced: ${(cp.opsCommitted ?? 0).toLocaleString()} / ${cp.totalRows.toLocaleString()}.`,
+          `Paused checkpoint at ${stageText} (offset ${cp.offset.toLocaleString()}). Archive committed: ${(cp.archiveCommitted ?? 0).toLocaleString()} / ${cp.totalRows.toLocaleString()}; Incidents synced: ${(cp.opsCommitted ?? 0).toLocaleString()} / ${cp.totalRows.toLocaleString()}.`,
         );
         if (
           dbR5Status &&
@@ -294,7 +308,7 @@ export function IngestionClient({
     }
 
     const callStepWithRetry = async (
-      step: 'init' | 'r5_chunk' | 'labels_chunk' | 'ops_chunk',
+      step: 'init' | 'r5_chunk' | 'labels_chunk' | 'ops_chunk' | 'flags_chunk',
       offset = 0,
       chunkSize = R5_CHUNK,
     ) => {
@@ -356,11 +370,13 @@ export function IngestionClient({
       const archiveBatches = Math.ceil(c.totalRows / R5_CHUNK);
       const labelBatches = Math.ceil(c.totalLabels / R5_CHUNK);
       const opsBatches = Math.ceil(c.totalRows / R5_CHUNK);
-      const totalBatches = Math.max(1, archiveBatches + labelBatches + opsBatches);
+      const flagBatches = Math.ceil((c.totalFlags ?? 0) / R5_CHUNK);
+      const totalBatches = Math.max(1, archiveBatches + labelBatches + opsBatches + flagBatches);
       const done =
         Math.floor(c.archiveCommitted / R5_CHUNK) +
         Math.floor(c.labelsCommitted / R5_CHUNK) +
-        Math.floor(c.opsCommitted / R5_CHUNK);
+        Math.floor(c.opsCommitted / R5_CHUNK) +
+        Math.floor((c.flagsCommitted ?? 0) / R5_CHUNK);
       return Math.min(99, Math.round((done / totalBatches) * 100));
     };
 
@@ -373,17 +389,27 @@ export function IngestionClient({
           offset: 0,
           totalRows: Number(init.totalFeedbackRows ?? 0),
           totalLabels: Number(init.totalLabels ?? 0),
+          totalFlags: Number(init.totalFlags ?? 0),
           storesUpserted: Number(init.storesUpserted ?? 60),
           archiveCommitted: 0,
           labelsCommitted: 0,
           opsCommitted: 0,
+          flagsCommitted: 0,
           opsSaved: 0,
           opsIncidents: 0,
         };
         saveR5Checkpoint(cp);
       } else {
+        const resumeStageLabel =
+          cp.stage === 'r5_chunk'
+            ? 'Step 1/3 Archive'
+            : cp.stage === 'labels_chunk'
+              ? 'Step 2/3 Labels'
+              : cp.stage === 'ops_chunk'
+                ? 'Step 3/3 Store Incidents'
+                : 'Step 4/4 Emerging Flags';
         setR5Status(
-          `Resuming from ${cp.stage === 'r5_chunk' ? 'Step 1/3 Archive' : cp.stage === 'labels_chunk' ? 'Step 2/3 Labels' : 'Step 3/3 Store Incidents'} at offset ${cp.offset.toLocaleString()}…`,
+          `Resuming from ${resumeStageLabel} at offset ${cp.offset.toLocaleString()}…`,
         );
       }
 
@@ -451,10 +477,11 @@ export function IngestionClient({
           const processed: number = Number(res.processed ?? Math.min(R5_CHUNK, totalRows - off));
           const nextOff: number = off + processed;
           const prevCp: R5Checkpoint = cp;
+          const hasFlagsNext = nextOff >= totalRows && (prevCp.totalFlags ?? 0) > 0;
           cp = {
             ...prevCp,
-            stage: 'ops_chunk',
-            offset: nextOff,
+            stage: hasFlagsNext ? 'flags_chunk' : 'ops_chunk',
+            offset: hasFlagsNext ? 0 : nextOff,
             opsCommitted: Math.max(prevCp.opsCommitted, nextOff),
             opsSaved: prevCp.opsSaved + Number(res.saved ?? 0),
             opsIncidents: prevCp.opsIncidents + Number(res.newIncidents ?? 0),
@@ -463,7 +490,35 @@ export function IngestionClient({
           const batchNum = Math.min(totalBatches, Math.floor(off / R5_CHUNK) + 1);
           setR5Percent(pctFor(cp));
           setR5Status(
-            `Step 3/3 · Store incidents synced: ${cp.opsCommitted.toLocaleString()} / ${totalRows.toLocaleString()} (Batch ${batchNum}/${totalBatches} · ${cp.opsSaved.toLocaleString()} new saved)`,
+            `Step 3/${(cp.totalFlags ?? 0) > 0 ? 4 : 3} · Store incidents synced: ${cp.opsCommitted.toLocaleString()} / ${totalRows.toLocaleString()} (Batch ${batchNum}/${totalBatches} · ${cp.opsSaved.toLocaleString()} new saved)`,
+          );
+        }
+        if (cp.stage === 'ops_chunk' && (cp.totalFlags ?? 0) > 0) {
+          const prevCp: R5Checkpoint = cp;
+          cp = { ...prevCp, stage: 'flags_chunk', offset: 0 };
+          saveR5Checkpoint(cp);
+        }
+      }
+
+      if (cp.stage === 'flags_chunk' && (cp.totalFlags ?? 0) > 0) {
+        const totalFlags = cp.totalFlags ?? 0;
+        const totalBatches = Math.max(1, Math.ceil(totalFlags / R5_CHUNK));
+        for (let off = cp.offset; off < totalFlags; off += R5_CHUNK) {
+          const res: Record<string, unknown> = await callStepWithRetry('flags_chunk', off, R5_CHUNK);
+          const processed: number = Number(res.processed ?? Math.min(R5_CHUNK, totalFlags - off));
+          const nextOff: number = off + processed;
+          const prevCp: R5Checkpoint = cp;
+          cp = {
+            ...prevCp,
+            stage: 'flags_chunk',
+            offset: nextOff,
+            flagsCommitted: Math.max(prevCp.flagsCommitted ?? 0, nextOff),
+          };
+          saveR5Checkpoint(cp);
+          const batchNum = Math.min(totalBatches, Math.floor(off / R5_CHUNK) + 1);
+          setR5Percent(pctFor(cp));
+          setR5Status(
+            `Step 4/4 · Emerging flags synced: ${(cp.flagsCommitted ?? 0).toLocaleString()} / ${totalFlags.toLocaleString()} (Batch ${batchNum}/${totalBatches})`,
           );
         }
       }
@@ -471,7 +526,7 @@ export function IngestionClient({
       saveR5Checkpoint(null);
       setR5Percent(100);
       setR5Status(
-        `Import complete: ${cp.totalRows.toLocaleString()} archive records committed across ${cp.storesUpserted} stores (${cp.opsSaved.toLocaleString()} new operational records, ${cp.opsIncidents} new incidents). Switch time filter to Last 12 months in Command Center to view historical weeks.`,
+        `Import complete: ${cp.totalRows.toLocaleString()} archive records committed across ${cp.storesUpserted} stores (${cp.opsSaved.toLocaleString()} new operational records, ${cp.opsIncidents} new incidents${(cp.flagsCommitted ?? 0) > 0 ? `, ${(cp.flagsCommitted ?? 0).toLocaleString()} emerging flags` : ''}). Switch time filter to Last 12 months in Command Center to view historical weeks.`,
       );
     } catch (err) {
       const stageLabel =
@@ -481,7 +536,9 @@ export function IngestionClient({
             ? 'Step 2/3 Labels'
             : cp?.stage === 'ops_chunk'
               ? 'Step 3/3 Store Incidents'
-              : 'Initialization';
+              : cp?.stage === 'flags_chunk'
+                ? 'Step 4/4 Emerging Flags'
+                : 'Initialization';
       const failedAt = cp?.offset ?? 0;
       const msg = err instanceof Error ? err.message : 'Failed to load built-in R5 dataset.';
       setR5Error(
@@ -1036,6 +1093,12 @@ export function IngestionClient({
               <b>{dbR5Status.archiveCount.toLocaleString()}</b> / 39,769 ·{' '}
               <b>{dbR5Status.labelsCount.toLocaleString()}</b> / 3,000 ·{' '}
               <b>{dbR5Status.operationalR5Count.toLocaleString()}</b> / 32,394
+              {dbR5FlagsCount !== null && dbR5FlagsCount !== undefined && (
+                <>
+                  {' '}
+                  · <b>{dbR5FlagsCount.toLocaleString()}</b> {tr.brief.emergingFlags.replace(/:\s*$/, '')}
+                </>
+              )}
             </div>
           )}
           {r5StaleNotice && (

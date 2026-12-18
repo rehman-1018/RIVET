@@ -1,6 +1,6 @@
 import { serverClient } from '@/lib/supabase/server';
 import { currentUser, can } from '@/lib/permissions';
-import { fetchR5DbStatus } from '@/lib/r5-loader';
+import { fetchR5DbStatus, fetchR5FlagsCount } from '@/lib/r5-loader';
 import { loadStores } from '@/lib/dashboard';
 import { loadUserCompanyIdentity } from '@/lib/company-qr';
 import { CHANNEL_VALUES, REQUIRED, OPTIONAL, LIMITS, CHUNK_UPLOAD_LIMITS } from '@/lib/csv';
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function Ingestion() {
   const [{ locale, t: tr }, sb] = await Promise.all([getServerTranslations(), serverClient()]);
-  const [user, { data: jobs, error }, dbR5Status, stores] = await Promise.all([
+  const [user, { data: jobs, error }, dbR5Status, dbR5FlagsCount, stores] = await Promise.all([
     currentUser(sb),
     sb
       .from('ingestion_jobs')
@@ -23,6 +23,7 @@ export default async function Ingestion() {
       .order('created_at', { ascending: false })
       .limit(15),
     fetchR5DbStatus(sb),
+    fetchR5FlagsCount(sb),
     loadStores(sb).catch(() => []),
   ]);
   const company = await loadUserCompanyIdentity(sb, user?.company_id);
@@ -67,7 +68,7 @@ export default async function Ingestion() {
 
       <div className="mb-6 grid gap-6 xl:grid-cols-[1.6fr_1fr] xl:items-start">
         <div className="min-w-0">
-          <IngestionClient canIngest={can(user?.role, 'ingest')} dbR5Status={dbR5Status} />
+          <IngestionClient canIngest={can(user?.role, 'ingest')} dbR5Status={dbR5Status} dbR5FlagsCount={dbR5FlagsCount} />
         </div>
 
         <section className="panel min-w-0 space-y-4 p-5 text-[13px]">
