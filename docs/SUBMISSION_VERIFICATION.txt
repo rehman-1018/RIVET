@@ -1,0 +1,101 @@
+RIVET (ZENITH'26 RT-05) — SANITIZED OFFLINE SUBMISSION VERIFICATION SUMMARY
+================================================================================
+Generated: 2026-12-19 (UTC+05:30 verification run)
+Toolchain: Node v24.15.0 | npm 11.12.1 | Python 3.12.4
+Workspace Root: rivet/ (machine-specific paths and environment secrets omitted)
+
+--------------------------------------------------------------------------------
+1. RELEASE HYGIENE & CLEANUP CHECKS
+--------------------------------------------------------------------------------
+- Removed machine-local CLI temp directory: rivet/supabase/.temp/ (deleted)
+- Verified submission package & MANIFEST_SHA256.txt exclude:
+  - .env, .env.local, and all local credential files (only .env.example shipped)
+  - supabase/.temp/, .supabase/, .git/, .next/, node_modules/, backups/, *.tsbuildinfo, *.zip
+- Security bundle leak scan executed after next build (see Section 2).
+
+--------------------------------------------------------------------------------
+2. OFFLINE TYPESCRIPT, LINT, BUILD & SECURITY BUNDLE CHECKS
+--------------------------------------------------------------------------------
+Command: npm run typecheck
+  Exit Code : 0
+  Result    : PASS (0 TypeScript errors)
+
+Command: npm run lint
+  Exit Code : 0
+  Result    : PASS (0 ESLint warnings, 0 ESLint errors)
+
+Command: npm run build
+  Exit Code : 0
+  Result    : PASS (35 static pages generated; 62 route entries; 103 kB First Load JS shared by all; 96.5 kB Middleware)
+
+Command: npm run check:bundle
+  Exit Code : 0
+  Result    : PASS (scanned 131 browser-shipped files under .next/static; 0 service-role keys or secret variable names found)
+
+--------------------------------------------------------------------------------
+3. VITEST + PGLITE TEST SUITE (OFFLINE EXECUTION)
+--------------------------------------------------------------------------------
+Command: npm test  (vitest run)
+  Exit Code  : 0
+  Test Files : 69 passed | 3 skipped (72 total)
+  Tests      : 567 passed | 30 skipped (597 total)
+  Duration   : 497.60s
+
+Skipped Files (env-gated live external service suites; not run offline):
+  - tests/live/integration.live.test.ts (16 skipped)
+  - tests/live/scout.live.test.ts (12 skipped)
+  - tests/live/supabase.live.test.ts (2 skipped)
+
+--------------------------------------------------------------------------------
+4. PYTHON RT-05 ML & OFFICIAL EVALUATOR CHECKS (OFFLINE)
+--------------------------------------------------------------------------------
+A. Official Evaluator Check on Training Truth Split (weeks 1-13)
+   Note: Measures performance against data/feedback_labels_train.csv ONLY.
+         Hidden evaluation weeks 14-26 labels are not included in the repo.
+   Command: python evaluate.py --submission submission/R5_predictions.csv --truth data/feedback_labels_train.csv --out FULL_CODE/score_train_latest.json
+   Exit Code               : 0
+   Scored records          : 3000
+   Issue type macro-F1     : 0.9374 (weight 0.50)
+   Severity weighted-F1    : 0.9417 (weight 0.25)
+   Actionable F1           : 0.9775 (weight 0.25)
+   Classification score    : 0.9485
+   EX-1 detection (IT17)   : onset 2026-04-27 | naive 2026-05-18 | flag 2026-05-04 | lead +2 wk -> 0.667
+   Flags scored (w14-w26)  : 36 of 75 total flags in submission/R5_emerging_flags.csv (2.77/week, flood factor 1.000, flag precision 0.0556)
+   Flag evidence validation: 36 valid, 0 rejected (too_few_ids=0, unknown_id=0, other_store=0, other_week=0)
+   Lead score              : 0.6667
+   Primary score (train)   : 0.8358
+
+B. Out-of-Fold Grouped CV & Temporal Dev Split Check
+   Command: python FULL_CODE/train_eval.py --data data
+   Exit Code                 : 0
+   5-Fold Text-Grouped CV    : 3000 rows, 2947 distinct normalized texts
+     - issue_type_accuracy   : 0.8030
+     - issue_type_macro_f1   : 0.7972
+     - severity_weighted_f1  : 0.8542
+     - actionable_f1         : 0.9521
+     - classification_score  : 0.8502
+   Probability Calibration   :
+     - oof_temperature       : 0.45
+     - oof_ece_raw -> cal    : 0.3969 -> 0.0346
+     - oof_brier_raw -> cal  : 0.4659 -> 0.2882
+   Temporal Dev Split (Train Weeks 1-9 [n=2043] -> Val Weeks 10-13 [n=957]):
+     - issue_type_accuracy   : 0.7753
+     - issue_type_macro_f1   : 0.7656
+     - severity_weighted_f1  : 0.8342
+     - actionable_f1         : 0.9431
+     - classification_score  : 0.8271
+   Escalation Precision      : 1833 escalated records, 0.9373 truly actionable
+
+C. Causal Disguised Detector Invariance Check
+   Command: python FULL_CODE/test_detector_invariance.py data
+   Exit Code : 0
+   Result    : PASS (DISGUISED_CAUSAL_TEST_PASS: 3 flags verified for shifted week 2026-09-21 across 23728 rows <= cutoff)
+
+--------------------------------------------------------------------------------
+5. RT-05 SUBMISSION DELIVERABLES VERIFIED IN PACKAGE
+--------------------------------------------------------------------------------
+- rivet/submission/R5_predictions.csv
+- rivet/submission/R5_emerging_flags.csv
+- rivet/submission/detector_cmd.txt
+- rivet/evaluate.py (unmodified official organizer evaluator)
+- rivet/MANIFEST_SHA256.txt (recomputed after all edits; verified with 0 mismatches)

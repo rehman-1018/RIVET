@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <defs>
+    <linearGradient id="rivetLogoBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#101B30" />
+      <stop offset="100%" stop-color="#2864B8" />
+    </linearGradient>
+  </defs>
+  <rect width="31" height="31" x="0.5" y="0.5" rx="8" fill="url(#rivetLogoBg)" stroke="#65B5FF" stroke-opacity="0.45" />
+  <path
+    d="M11 8.5v15M11 8.5h5.8a4.2 4.2 0 0 1 0 8.4H11M16.2 16.9 21.5 23.5"
+    fill="none"
+    stroke="#F1F6FF"
+    stroke-width="2.3"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="22.5" cy="9.5" r="2.2" fill="#A9C9FF" />
+</svg>

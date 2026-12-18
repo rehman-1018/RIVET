@@ -1,0 +1,50 @@
+import type { Config } from 'tailwindcss';
+
+export default {
+  darkMode: ['selector', '[data-theme="dark"]'],
+  content: ['./src/**/*.{ts,tsx}'],
+  theme: {
+    extend: {
+      colors: {
+        canvas: 'rgb(var(--c-canvas) / <alpha-value>)',
+        surface: 'rgb(var(--c-surface) / <alpha-value>)',
+        elevated: 'rgb(var(--c-elevated) / <alpha-value>)',
+        sidebar: 'rgb(var(--c-sidebar) / <alpha-value>)',
+        ink: 'rgb(var(--c-ink) / <alpha-value>)',
+        slate: 'rgb(var(--c-slate) / <alpha-value>)',
+        line: 'rgb(var(--c-line) / <alpha-value>)',
+        cobalt: 'rgb(var(--c-primary) / <alpha-value>)',
+        cobalttext: 'rgb(var(--c-primary-text) / <alpha-value>)',
+        violetaccent: 'rgb(var(--c-accent) / <alpha-value>)',
+        violettext: 'rgb(var(--c-accent-text) / <alpha-value>)',
+        indigoaccent: 'rgb(var(--c-indigo) / <alpha-value>)',
+        teal: 'rgb(var(--c-teal) / <alpha-value>)',
+        ambertext: 'rgb(var(--c-amber-text) / <alpha-value>)',
+        coraltext: 'rgb(var(--c-coral-text) / <alpha-value>)',
+        cyantext: 'rgb(var(--c-cyan-text) / <alpha-value>)',
+        navy: '#213A46',
+        deep: '#213A46',
+        inknavy: '#172D38',
+        warmcanvas: '#F5F3ED',
+        warmborder: '#E2E5E0',
+        mutedslate: '#77858B',
+        mint: '#A8E0CF',
+        amber: '#D99A45',
+        coral: '#D76558',
+        cyan: '#213A46',
+      },
+      boxShadow: {
+        card: 'var(--shadow-card)',
+        lift: 'var(--shadow-lift)',
+        glow: '0 0 0 1px rgba(57, 121, 216, 0.25), 0 8px 22px -10px rgba(57, 121, 216, 0.28)',
+      },
+      borderRadius: { card: '14px' },
+      fontFamily: {
+        sans: ['"Manrope Variable"', 'Inter', 'system-ui', 'sans-serif'],
+        serif: ['"Manrope Variable"', 'Inter', 'system-ui', 'sans-serif'],
+      },
+      letterSpacing: { wordmark: '0.24em' },
+    },
+  },
+  plugins: [],
+} satisfies Config;

@@ -1,0 +1,24 @@
+# dependencies and build output
+node_modules
+.next
+out
+.venv
+.supabase
+backups/
+data/
+models/
+# local environment (never commit)
+.env
+.env.local
+.env*.local
+# caches and generated artifacts
+.vitest
+__pycache__
+*.pyc
+*.tsbuildinfo
+test-results
+playwright-report
+coverage
+*.log
+*.zip
+.DS_Store
