@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { adminClient } from '@/db';
 import { missingEnv, supabaseConfigured } from '@/lib/env';
-import { checkRateLimit, clientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitDistributed, clientIpFromHeaders } from '@/lib/rate-limit';
 import { inspectInvitationToken } from '@/lib/invitations';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, status: 'not_found', error: 'Invitation inspection unavailable.' }, { status: 503 });
   }
   const ip = clientIpFromHeaders(req.headers, 'invite-inspect');
-  const rl = checkRateLimit(`invite-inspect:${ip}`, { limit: 30, windowMs: 60_000 });
+  const rl = await checkRateLimitDistributed(`invite-inspect:${ip}`, { limit: 30, windowMs: 60_000 });
   if (!rl.ok) {
     return NextResponse.json({ ok: false, status: 'not_found', error: 'Too many requests.' }, { status: 429 });
   }

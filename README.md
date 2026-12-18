@@ -69,7 +69,7 @@ RIVET transforms noisy retail chatter directly into prioritized, verified operat
 
 ### Key Differentiators
 - **Dual-Parity ML Pipeline (Offline Python CLI + Live TypeScript Runtime):** Both run identical preprocessing, 33-class TF-IDF + class-balanced Softmax + ComplementNB ensembles, policy severity floors, and Out-of-Fold temperature scaling (`T = 0.45`, OOF ECE `0.0346`) with zero external GPU or API dependencies.
-- **Strictly Causal Footfall-Normalized Emerging Detector:** Compares per-store excess against EWMA + peer-detrended chain rates, excludes non-issues (`NI01–NI03`), requires `>= 2` verified same-week evidence IDs, and enforces the `<= 3 flags/week` budget across both offline submission generation and live TypeScript.
+- **Strictly Causal Footfall-Normalized Emerging Detector & UI Loop:** Offline Python (`FULL_CODE/detector.py`) and live TypeScript (`src/lib/r5-detector.ts`) both enforce causal boundaries, exclude `NI01–NI03`, cite `>= 2` verified same-week evidence IDs, and enforce `<= 3 flags/week`. Loaded/detected R5 flags persist idempotently via `r5_upsert_flags` (`flags_chunk` in `src/lib/r5-loader.ts`) into `public.r5_emerging_flags` and render scoped under RLS on Signal Watch (`/signals`) and Weekly Intelligence Brief (`/brief`, `/brief/export`).
 - **Closed-Loop Retail Workflow (`Supabase PostgreSQL + RLS`):** Multi-tenant company/store isolation, worker-vs-verifier separation of duties (`Proof-of-Fix`), Storm-to-Story complaint clustering, Ghost Twin batch quarantine simulation, inventory/expiry autopilot, and zero-login customer tracking (`RVT-XXXX-XXXX`).
 - **Evidence-Grounded AI Safeguards:** Scout AI and Portfolio Brief restrict optional LLM calls to wording/triage suggestions and strip/reject ungrounded numerical claims via deterministic fact validators (`groundNarrative`) and offline rules fallbacks.
 
@@ -201,6 +201,9 @@ python FULL_CODE/test_detector_invariance.py data
 
 # 5. Re-export OOF-calibrated sparse weights to live TypeScript runtime (trained strictly on Weeks 1-13)
 python FULL_CODE/export_ts_model.py --data data --out src/lib/r5-model-weights.json
+
+# 6. Verify submission deliverables, LF line endings, and repo hygiene without modifying ZIP
+python scripts/package-submission.py --verify-only
 ```
 
 ### Run Web Application & Software Validation
@@ -246,9 +249,9 @@ rivet/
 ├── src/
 │   ├── app/                      # Next.js 15 App Router pages, APIs, custom 404 & robots.ts
 │   ├── components/               # Dashboard, Signal Watch, Time Lens, India Geo Map, Portal, QR, Scout
-│   └── lib/                      # R5 TS classifier/weights/detector, permissions, Supabase queries, i18n
+│   └── lib/                      # R5 TS classifier/weights/detector/flags, permissions, Supabase queries, i18n
 ├── supabase/migrations/          # 20 additive PostgreSQL + RLS migrations
-├── scripts/                      # R5 importer, demo setup/reset, bundle secret scanner
+├── scripts/                      # R5 importer, release packager/verifier, demo setup/reset, secret scanner
 ├── tests/                        # Unit, UI & PGlite suites + opt-in live/E2E suites
 ├── docs/                         # Detailed operational, security, and verification docs
 ├── next.config.mjs               # CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy

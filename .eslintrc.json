@@ -1,1 +1,1 @@
-{ "extends": "next/core-web-vitals", "ignorePatterns": ["tests/**", "scripts/**", "node_modules/**"], "rules": { "react/no-unescaped-entities": "off" } }
+{ "root": true, "extends": "next/core-web-vitals", "ignorePatterns": ["tests/**", "scripts/**", "node_modules/**"], "rules": { "react/no-unescaped-entities": "off" } }

@@ -4,22 +4,27 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { loadStores, persistBatch } from '@/db';
 import { DEFAULT_CONFIG, processFeedback, toBatchPayload } from '@/pipeline';
+import { classifyR5Feedback } from './r5-classifier';
+import { detectR5WeeklyFlags } from './r5-detector';
 import {
+  parseR5EmergingFlagsCsv,
   parseR5FeedbackCsv,
   parseR5TrainingLabelsCsv,
   parseStoreMasterCsv,
   parseWeekCalendarCsv,
+  type R5EmergingFlagRow,
   type R5RawFeedbackRow,
   type R5StoreRow,
   type R5TrainLabelRow,
   type R5WeekRow,
 } from './r5-import';
+import type { R5IssueTypeId } from './r5-taxonomy';
 
 export const R5_BATCH_SIZE = 500;
 export const R5_RATE_LIMIT = { limit: 600, windowMs: 15 * 60_000 } as const;
 
 export const R5LoadRequestSchema = z.object({
-  step: z.enum(['init', 'r5_chunk', 'labels_chunk', 'ops_chunk']),
+  step: z.enum(['init', 'r5_chunk', 'labels_chunk', 'ops_chunk', 'flags_chunk']),
   offset: z.number().int().min(0).default(0),
   chunkSize: z.number().int().min(50).max(R5_BATCH_SIZE).default(R5_BATCH_SIZE),
 });
@@ -32,6 +37,7 @@ export interface CachedR5Dataset {
   weeks: R5WeekRow[];
   feedback: R5RawFeedbackRow[];
   labels: R5TrainLabelRow[];
+  flags?: R5EmergingFlagRow[];
 }
 
 let datasetCache: CachedR5Dataset | null = null;
@@ -94,8 +100,23 @@ export function loadBundledR5Dataset(baseDir = process.cwd()): CachedR5Dataset {
   if (!existsSync(fbPath) || !existsSync(stPath) || !existsSync(wkPath)) {
     throw new Error('Bundled 40k dataset CSV files are missing from data/.');
   }
-  const st = statSync(fbPath);
-  const key = `${baseDir}:${st.size}:${st.mtimeMs}`;
+  const subFlagsPath = path.join(baseDir, 'submission', 'R5_emerging_flags.csv');
+  const dataFlagsPath = path.join(dataDir, 'R5_emerging_flags.csv');
+  const flagsPath = existsSync(subFlagsPath) ? subFlagsPath : existsSync(dataFlagsPath) ? dataFlagsPath : null;
+
+  const statTag = (p: string | null) => {
+    if (!p || !existsSync(p)) return 'missing';
+    const s = statSync(p);
+    return `${s.size}:${s.mtimeMs}`;
+  };
+  const key = [
+    baseDir,
+    statTag(fbPath),
+    statTag(stPath),
+    statTag(wkPath),
+    statTag(lblPath),
+    statTag(flagsPath),
+  ].join('|');
   if (datasetCache?.key === key) return datasetCache;
 
   const stores = parseStoreMasterCsv(readFileSync(stPath, 'utf8'));
@@ -104,7 +125,53 @@ export function loadBundledR5Dataset(baseDir = process.cwd()): CachedR5Dataset {
   const rawById = new Map(feedback.map((f) => [f.feedback_id, { week_index: f.week_index }]));
   const labels = existsSync(lblPath) ? parseR5TrainingLabelsCsv(readFileSync(lblPath, 'utf8'), rawById) : [];
 
-  datasetCache = { key, stores, weeks, feedback, labels };
+  let flags: R5EmergingFlagRow[];
+  if (flagsPath) {
+    flags = parseR5EmergingFlagsCsv(readFileSync(flagsPath, 'utf8'));
+  } else {
+    const storeTargets = stores.map((s) => ({
+      store_code: s.store_code,
+      store_name: s.store_name,
+      region: s.region,
+      avg_weekly_footfall: s.avg_weekly_footfall,
+    }));
+    const detectorRows = feedback.map((f) => {
+      const pred = classifyR5Feedback({
+        text: f.raw_text,
+        channel: f.channel,
+        rating: f.rating,
+        storeCode: f.raw_store_id || f.inferred_store_code,
+        stores: storeTargets,
+      });
+      return {
+        feedback_id: f.feedback_id,
+        created_at: f.created_at_local || f.created_at,
+        store_id: f.raw_store_id || null,
+        inferred_store_code: f.inferred_store_code ?? pred.inferred_store_code,
+        channel: f.channel,
+        text: f.raw_text,
+        issue_type_id: pred.issue_type_id,
+        confidence: pred.confidence,
+      };
+    });
+    flags = detectR5WeeklyFlags({
+      feedback: detectorRows,
+      stores: storeTargets,
+      allWeeks: weeks.map((w) => w.week_start),
+    }).map((fl) => ({
+      as_of_week_start: fl.as_of_week_start,
+      store_code: fl.store_code,
+      issue_type_id: fl.issue_type_id as R5IssueTypeId,
+      confidence: fl.confidence,
+      z_score: fl.z_score,
+      footfall_rate: fl.footfall_rate,
+      evidence_feedback_ids: fl.evidence_feedback_ids,
+      model_version: fl.model_version,
+      is_synthetic: true,
+    }));
+  }
+
+  datasetCache = { key, stores, weeks, feedback, labels, flags };
   return datasetCache;
 }
 
@@ -116,11 +183,12 @@ export interface R5StepResultInit {
   weeksUpserted: number;
   totalFeedbackRows: number;
   totalLabels: number;
+  totalFlags: number;
 }
 
 export interface R5StepResultChunk {
   ok: true;
-  step: 'r5_chunk' | 'labels_chunk';
+  step: 'r5_chunk' | 'labels_chunk' | 'flags_chunk';
   offset: number;
   processed: number;
   upserted: number;
@@ -173,6 +241,19 @@ export async function fetchR5DbStatus(
   }
 }
 
+export async function fetchR5FlagsCount(
+  sb: Pick<SupabaseClient, 'from'> | null | undefined,
+): Promise<number | null> {
+  if (!sb || typeof (sb as { from?: unknown }).from !== 'function') return null;
+  try {
+    const res = await sb.from('r5_emerging_flags').select('id', { count: 'exact', head: true });
+    if (res.error) return null;
+    return Number(res.count ?? 0);
+  } catch {
+    return null;
+  }
+}
+
 export async function executeR5LoadStep(
   admin: SupabaseClient,
   ds: CachedR5Dataset,
@@ -181,6 +262,7 @@ export async function executeR5LoadStep(
 ): Promise<R5StepResult> {
   const chunkSize = Math.min(Math.max(1, req.chunkSize), R5_BATCH_SIZE);
   const offset = Math.max(0, req.offset);
+  const flags = ds.flags ?? [];
 
   if (req.step === 'init') {
     const [storesUpserted, weeksUpserted] = await Promise.all([
@@ -203,6 +285,27 @@ export async function executeR5LoadStep(
       weeksUpserted,
       totalFeedbackRows: ds.feedback.length,
       totalLabels: ds.labels.length,
+      totalFlags: flags.length,
+    };
+  }
+
+  if (req.step === 'flags_chunk') {
+    const slice = flags.slice(offset, offset + chunkSize);
+    if (!slice.length) {
+      return { ok: true, step: 'flags_chunk', offset, processed: 0, upserted: 0, nextOffset: offset };
+    }
+    const upserted = await runWithTransientRetry(async () => {
+      const { data, error } = await admin.rpc('r5_upsert_flags', { p_rows: slice });
+      if (error) throw new Error(`r5_upsert_flags batch ${offset}..${offset + slice.length}: ${error.message}`);
+      return Number(data ?? slice.length);
+    }, retryOpts);
+    return {
+      ok: true,
+      step: 'flags_chunk',
+      offset,
+      processed: slice.length,
+      upserted,
+      nextOffset: offset + slice.length,
     };
   }
 

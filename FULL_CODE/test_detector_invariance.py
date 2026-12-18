@@ -72,7 +72,24 @@ def test_disguised_and_causal(r5_data: Path) -> None:
             assert len(ids) >= 2
             assert all(x in allowed_ids for x in ids), "Flag cited future feedback_id!"
         assert all(w == target_shifted for w in f1["as_of_week_start"])
+        assert b"\r\n" not in out1.read_bytes(), "Output CSV must use LF line endings"
         print("DISGUISED_CAUSAL_TEST_PASS:", len(f1), "flags verified for shifted week", target_shifted)
+
+    # Fallback invariance: --feedback placed alone in an isolated directory falls back cleanly to repo data/ reference files
+    with tempfile.TemporaryDirectory() as td_iso:
+        iso_dir = Path(td_iso)
+        iso_fb = iso_dir / "feedback.csv"
+        iso_out = iso_dir / "flags_iso.csv"
+        iso_fb.write_bytes((r5_data / "feedback.csv").read_bytes())
+        subprocess.run(
+            [sys.executable, str(root / "FULL_CODE/detect.py"), "--feedback", str(iso_fb), "--as-of", "2026-07-13", "--out", str(iso_out)],
+            check=True,
+            cwd=str(root),
+        )
+        f_iso = pd.read_csv(iso_out, dtype=str, keep_default_na=False)
+        assert len(f_iso) <= 3 and len(f_iso) >= 1, f"Unexpected isolated fallback flag count: {len(f_iso)}"
+        assert b"\r\n" not in iso_out.read_bytes(), "Fallback output CSV must use LF line endings"
+        print("FALLBACK_ISOLATED_FEEDBACK_PASS:", len(f_iso), "flags verified")
 
 
 if __name__ == "__main__":

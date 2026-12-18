@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { adminClient } from '@/db';
 import { supabaseConfigured } from '@/lib/env';
-import { checkRateLimit, clientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitDistributed, clientIpFromHeaders } from '@/lib/rate-limit';
 import { lookupPublicTrackingByCode } from '@/lib/customer-tracking';
 
 export async function GET(req: NextRequest) {
@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   }
 
   const ip = clientIpFromHeaders(req.headers);
-  const rl = checkRateLimit(`track-lookup:${ip}`, { limit: 45, windowMs: 60_000 });
+  const rl = await checkRateLimitDistributed(`track-lookup:${ip}`, { limit: 45, windowMs: 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Too many tracking requests. Please wait ${rl.retryAfterSec}s.` },

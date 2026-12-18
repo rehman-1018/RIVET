@@ -1,0 +1,7 @@
+# Ensure Linux/evaluator-compatible LF line endings across submission deliverables, datasets, Python CLI, and shell scripts
+submission/*.csv text eol=lf
+submission/*.txt text eol=lf
+data/*.csv text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.sql text eol=lf

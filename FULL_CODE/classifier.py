@@ -20,7 +20,8 @@ CRITICAL_HARM_RE = re.compile(
     r"allergic\s*reaction|reaction|rash\w*|anaphyl\w*|swelling|vomit\w*|diarrh\w*|"
     r"stomach\s*(?:infection|pain|upset)|pot\s*bighad\w*|potala\s*infection|"
     r"beemar\w*|bimar\w*|vaanthi|aajari|assault\w*|molest\w*|threaten\w*|fainted|"
-    r"electric\s*shock|short\s*circuit|bleed\w*|fractur\w*|fell\s*down)\b",
+    r"electric\s*shock|electrocut\w*|short\s*circuit|sparking|gas\s*leak|fire\b|smoke\b|"
+    r"collapse\w*|ceiling\s*fell|knife|weapon|stampede|bleed\w*|fractur\w*|fell\s*down)\b",
     re.I,
 )
 NEGATION_WINDOW_RE = re.compile(r"\b(?:no|not|never|without|nobody|zero|nahi|nhi|illa)\s+$", re.I)
@@ -36,7 +37,7 @@ ISSUE_CUES: list[tuple[str, re.Pattern[str]]] = [
     ("IT05", re.compile(r"\b(?:salary|sambalam|pagar|weekly off|incentive|overtime|uniform|shift allowance)\b", re.I)),
     ("IT06", re.compile(r"\b(?:cockroach|karappan|jhur|\brats?\b|chuh\w*|undir|\beli\b|flies|makkhi|mashya|pest\w*|filth\w*|unhygien\w*|hygiene|washroom|toilet smell|badbu|naatram|ghaan)\b", re.I)),
     ("IT07", re.compile(r"\b(?:carton|clutter|untidy|messy?|bikhr\w*|pasara|kalanju|trolley|unlabelled shelf|aisle block)\b", re.I)),
-    ("IT08", re.compile(r"\b(?:wet floor|geela|fisal|vazhuk|ghasar|slip(?:ped|pery)?|loose wire|exposed wir\w*|shock|current|fire exit|falling stock|broken glass|no caution)\b", re.I)),
+    ("IT08", re.compile(r"\b(?:wet floor|geela|fisal|vazhuk|ghasar|slip(?:ped|pery)?|loose wire|exposed wir\w*|shock|current|sparking|heavy\s*smoke|gas\s*leak|fire\b|collapse\w*|ceiling\s*fell|fire exit|falling stock|broken glass|no caution)\b", re.I)),
     ("IT09", re.compile(r"\b(?:roof leak|water leak|drip(?:ping)?|seepage|seelan|ceiling|chhat|tapak|ozhug|bucket)\b", re.I)),
     ("IT10", re.compile(r"\b(?:freez\w*|frzr|chiller|cold.?chain|thaw\w*|melt\w*|pighal|urugi|vitalun|not cool|warm milk|curd sour|14 degrees)\b", re.I)),
     ("IT11", re.compile(r"\b(?:aircon|\bac\b|lift|escalator|weighing scale|card machine|pos down|billing machine|lights?\b|printer|no cooling ac)\b", re.I)),
@@ -431,15 +432,14 @@ class R5Classifier:
                 # Enforce exact policy annotation rules observed on R5 taxonomy:
                 # 1. Severity >= policy_severity_floor
                 # 2. Critical reserved for high-floor issues with harm/emergency cues (or overwhelming critical prob)
-                if floor == "high":
-                    if has_unnegated_harm(txt) or probs[3] >= 0.55:
-                        sev_idx = 3
-                    else:
-                        sev_idx = 2
+                if has_unnegated_harm(txt):
+                    sev_idx = 3
+                elif floor == "high":
+                    sev_idx = 3 if probs[3] >= 0.55 else 2
                 elif floor == "medium":
                     sev_idx = 2 if probs[2] > probs[1] else 1
                 else:
-                    # low floor cannot be critical
+                    # low floor: non-harm issues stay below critical
                     sub = probs[:3]
                     sev_idx = int(np.argmax(sub))
                     sev_idx = max(sev_idx, floor_r)

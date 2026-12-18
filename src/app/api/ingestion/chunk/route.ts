@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { serverClient } from '@/lib/supabase/server';
 import { authorize } from '@/lib/permissions';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitDistributed } from '@/lib/rate-limit';
 import { adminClient, BULK_ADMIN_TIMEOUT_MS, supabaseUploadDeps } from '@/db';
 import { commitUpload } from '@/lib/upload';
 import { parseUpload } from '@/lib/csv';
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const auth = await authorize(sb, 'ingest');
   if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 403 });
 
-  const rl = checkRateLimit(`ingest-chunk:${auth.user.id}`, { limit: 150, windowMs: 10 * 60_000 });
+  const rl = await checkRateLimitDistributed(`ingest-chunk:${auth.user.id}`, { limit: 150, windowMs: 10 * 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, error: `Chunk upload rate limit reached. Retry in ${rl.retryAfterSec}s.` },

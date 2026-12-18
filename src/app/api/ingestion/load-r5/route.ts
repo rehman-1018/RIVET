@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { serverClient } from '@/lib/supabase/server';
 import { authorize } from '@/lib/permissions';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitDistributed } from '@/lib/rate-limit';
 import { adminClient, BULK_ADMIN_TIMEOUT_MS } from '@/db';
 import {
   acquireR5ImportLock,
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   const auth = await authorize(sb, 'ingest');
   if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 403 });
 
-  const rl = checkRateLimit(`load-r5:${auth.user.id}`, R5_RATE_LIMIT);
+  const rl = await checkRateLimitDistributed(`load-r5:${auth.user.id}`, R5_RATE_LIMIT);
   if (!rl.ok) {
     return NextResponse.json(
       {

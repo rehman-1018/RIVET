@@ -3,13 +3,13 @@ import { loadIncidents, loadStores } from '@/lib/dashboard';
 import {
   buildRegionalWeeklyBrief,
   incidentsCsv,
-  mondayIsoOf,
   R5_REGIONS,
   weeklyBriefMarkdown,
   type WeeklyFeedbackInput,
   type WeeklyFlagInput,
 } from '@/lib/brief';
 import { classifyR5Feedback } from '@/lib/r5-classifier';
+import { loadR5EmergingFlags, resolveDefaultBriefWeek } from '@/lib/r5-flags';
 import { currentProfile, currentUser, validateRequestedScope } from '@/lib/permissions';
 
 export const dynamic = 'force-dynamic';
@@ -28,15 +28,6 @@ interface BriefFeedbackRow {
     | { store_code: string; store_name: string; region: string }
     | { store_code: string; store_name: string; region: string }[]
     | null;
-}
-
-interface BriefFlagRow {
-  as_of_week_start: string;
-  store_code: string;
-  issue_type_id: string;
-  confidence: number | null;
-  evidence_feedback_ids: string[] | null;
-  stores: { store_name: string; region: string } | { store_name: string; region: string }[] | null;
 }
 
 /** Active incidents (CSV) or Weekly Regional Intelligence Brief (Markdown), strictly RLS & role scoped. */
@@ -61,25 +52,23 @@ export async function GET(req: Request) {
 
   try {
     if (format === 'md') {
-      const storesRes = await sb.from('stores').select('store_code,store_name,region');
+      const [storesRes, weekStart] = await Promise.all([
+        sb.from('stores').select('store_code,store_name,region'),
+        resolveDefaultBriefWeek(sb, reqWeek),
+      ]);
       const stores = (storesRes.data ?? []) as { store_code: string; store_name: string; region: string }[];
-      const weekStart = reqWeek && /^\d{4}-\d{2}-\d{2}$/.test(reqWeek) ? reqWeek : mondayIsoOf(new Date());
       const curStartMs = Date.parse(`${weekStart}T00:00:00Z`);
       const prevStartIso = new Date(curStartMs - 7 * 864e5).toISOString();
       const curEndIso = new Date(curStartMs + 7 * 864e5 - 1).toISOString();
 
-      const [fbRes, flagsRes] = await Promise.all([
+      const [fbRes, r5Flags] = await Promise.all([
         sb
           .from('feedback')
           .select('id,external_id,original_text,channel,timestamp,issue_type_id,severity,actionable_flag,rating,stores!feedback_store_id_fkey(store_code,store_name,region)')
           .gte('timestamp', prevStartIso)
           .lte('timestamp', curEndIso)
           .limit(3000),
-        sb
-          .from('r5_emerging_flags')
-          .select('as_of_week_start,store_code,issue_type_id,confidence,evidence_feedback_ids,stores(store_name,region)')
-          .eq('as_of_week_start', weekStart)
-          .limit(50),
+        loadR5EmergingFlags(sb, { weekStart, region, store, stores, limit: 50 }),
       ]);
 
       const fbInputs: WeeklyFeedbackInput[] = ((fbRes.data ?? []) as BriefFeedbackRow[])
@@ -105,19 +94,16 @@ export async function GET(req: Request) {
         })
         .filter((x): x is WeeklyFeedbackInput => !!x);
 
-      const flags: WeeklyFlagInput[] = ((flagsRes.data ?? []) as BriefFlagRow[])
-        .map((fl) => {
-          const st = Array.isArray(fl.stores) ? fl.stores[0] : fl.stores;
-          return {
-            as_of_week_start: fl.as_of_week_start,
-            store_code: fl.store_code,
-            store_name: st?.store_name ?? fl.store_code,
-            region: st?.region ?? '',
-            issue_type_id: fl.issue_type_id,
-            confidence: Number(fl.confidence ?? 0.5),
-            evidence_feedback_ids: (fl.evidence_feedback_ids ?? []) as string[],
-          };
-        })
+      const flags: WeeklyFlagInput[] = r5Flags
+        .map((fl) => ({
+          as_of_week_start: fl.as_of_week_start,
+          store_code: fl.store_code,
+          store_name: fl.store_name,
+          region: fl.region,
+          issue_type_id: fl.issue_type_id,
+          confidence: fl.confidence,
+          evidence_feedback_ids: fl.evidence_feedback_ids,
+        }))
         .filter((x) => !!x.region);
 
       const regs = region ? [region] : [...R5_REGIONS].filter((r) => profile.role === 'admin' || !profile.scope_region || profile.scope_region === r);

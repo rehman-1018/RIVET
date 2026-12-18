@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
+REPO_DATA_DIR = HERE.parent / "data"
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
@@ -25,11 +26,14 @@ from detector import FLAG_COLS, compute_causal_weekly_flags, monday_of_series  #
 
 
 def resolve_ref_file(fb_dir: Path, name: str) -> Path:
-    """Strictly reads data files from the folder containing --feedback (as required by jury disguised run)."""
-    p = fb_dir / name
-    if not p.exists():
-        raise FileNotFoundError(f"Expected reference data file next to --feedback: {p}")
-    return p
+    """Prefer data files co-located with --feedback (preserving disguised/shifted runs), falling back to repo data/."""
+    local = fb_dir / name
+    if local.exists():
+        return local
+    fallback = REPO_DATA_DIR / name
+    if fallback.exists():
+        return fallback
+    raise FileNotFoundError(f"Expected reference data file next to --feedback ({local}) or under {REPO_DATA_DIR}")
 
 
 def run_as_of_week(
@@ -83,15 +87,22 @@ def main() -> None:
     tax = pd.read_csv(resolve_ref_file(data_dir, "issue_taxonomy.csv"), dtype=str, keep_default_na=False).set_index("issue_type_id")
     sm = pd.read_csv(resolve_ref_file(data_dir, "store_master.csv"), dtype=str, keep_default_na=False)
     tr = pd.read_csv(resolve_ref_file(data_dir, "feedback_labels_train.csv"), dtype=str, keep_default_na=False)
-    wc = pd.read_csv(resolve_ref_file(data_dir, "week_calendar.csv"), dtype=str, keep_default_na=False)
-
-    weeks = sorted(wc["week_start"].astype(str).str.strip().tolist())
+    wc_local = (data_dir / "week_calendar.csv").exists()
+    wc_path = resolve_ref_file(data_dir, "week_calendar.csv")
+    wc = pd.read_csv(wc_path, dtype=str, keep_default_na=False)
+    fb_weeks = set(monday_of_series(fb["created_at"]).unique())
+    raw_cal_weeks = sorted(wc["week_start"].astype(str).str.strip().tolist())
+    # If week_calendar.csv came from repo data/ fallback while --feedback uses shifted/disguised dates, derive weeks from feedback timestamps.
+    if wc_local or (fb_weeks and set(raw_cal_weeks) & fb_weeks):
+        weeks = raw_cal_weeks
+    else:
+        weeks = sorted(fb_weeks)
 
     if args.as_of:
         flags_df, target_week, n_fb = run_as_of_week(fb, tr, tax, sm, weeks, args.as_of)
         out_path = Path(args.out or "R5_emerging_flags_asof.csv")
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        flags_df.to_csv(out_path, index=False)
+        flags_df.to_csv(out_path, index=False, lineterminator="\n")
         print(f"as-of {target_week}: wrote {out_path} ({len(flags_df)} flags, {n_fb} feedback rows <= cutoff)")
         return
 
@@ -106,7 +117,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     pred_out = pred_meta[["feedback_id", "issue_type_id", "severity", "actionable"]]
-    pred_out.to_csv(out_dir / "R5_predictions.csv", index=False)
+    pred_out.to_csv(out_dir / "R5_predictions.csv", index=False, lineterminator="\n")
 
     # 2) Weekly emerging flags computed strictly via identical causal logic to `--as-of`:
     #    - For weeks whose cutoff <= max training label date, run `run_as_of_week` per week (so only labels <= cutoff are used).
@@ -136,11 +147,10 @@ def main() -> None:
         if weekly_flag_frames
         else pd.DataFrame(columns=FLAG_COLS)
     )
-    flags_df.to_csv(out_dir / "R5_emerging_flags.csv", index=False)
+    flags_df.to_csv(out_dir / "R5_emerging_flags.csv", index=False, lineterminator="\n")
 
-    (out_dir / "detector_cmd.txt").write_text(
-        "python FULL_CODE/detect.py --feedback {feedback} --as-of {asof} --out {out}\n",
-        encoding="utf-8",
+    (out_dir / "detector_cmd.txt").write_bytes(
+        b"python FULL_CODE/detect.py --feedback {feedback} --as-of {asof} --out {out}\n"
     )
     print(
         f"wrote {out_dir / 'R5_predictions.csv'} ({len(pred_out)} rows), "

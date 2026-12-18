@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { adminClient } from '@/db';
 import { missingEnv, supabaseConfigured } from '@/lib/env';
-import { checkRateLimit, clientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitDistributed, clientIpFromHeaders } from '@/lib/rate-limit';
 import { serverClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, companies: [], degraded: false });
   }
   const ip = clientIpFromHeaders(req.headers, 'companies');
-  const rl = checkRateLimit(`auth-companies:${ip}`, { limit: 40, windowMs: 60_000 });
+  const rl = await checkRateLimitDistributed(`auth-companies:${ip}`, { limit: 40, windowMs: 60_000 });
   if (!rl.ok) {
     return NextResponse.json(
       { ok: false, companies: [], degraded: true },

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { parseCsv } from './csv';
+import { capFlagsPerWeek, R5_FLAG_BUDGET_PER_WEEK } from './r5-detector';
 import { extractStoreLocality, inferStoreCodeFromText, type R5IssueTypeId } from './r5-taxonomy';
 
 export interface R5StoreRow {
@@ -45,6 +46,18 @@ export interface R5TrainLabelRow {
   week_index: number;
 }
 
+export interface R5EmergingFlagRow {
+  as_of_week_start: string;
+  store_code: string;
+  issue_type_id: R5IssueTypeId;
+  confidence: number;
+  z_score: number | null;
+  footfall_rate: number | null;
+  evidence_feedback_ids: string[];
+  model_version: string;
+  is_synthetic: boolean;
+}
+
 const StoreRowSchema = z.object({
   store_id: z.string().trim().min(1),
   store_name: z.string().trim().min(1),
@@ -78,6 +91,14 @@ const LabelRowSchema = z.object({
   issue_type_id: z.string().trim().regex(/^(IT(0[1-9]|[12][0-9]|30)|NI0[1-3])$/),
   severity: z.enum(['low', 'medium', 'high', 'critical']),
   actionable: z.enum(['0', '1']),
+});
+
+const EmergingFlagRowSchema = z.object({
+  as_of_week_start: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+  store_id: z.string().trim().min(1),
+  issue_type_id: z.string().trim().regex(/^IT(0[1-9]|[12][0-9]|30)$/),
+  confidence: z.coerce.number().finite().min(0).max(1),
+  evidence_feedback_ids: z.string().trim().min(1),
 });
 
 function rowsToObjects(csvText: string): Record<string, string>[] {
@@ -178,6 +199,41 @@ export function parseR5TrainingLabelsCsv(
   });
 }
 
+export function parseR5EmergingFlagsCsv(
+  csvText: string,
+  modelVersion = 'rivet-r5-detector-v1',
+): R5EmergingFlagRow[] {
+  const parsed: R5EmergingFlagRow[] = [];
+  for (const raw of rowsToObjects(csvText)) {
+    const p = EmergingFlagRowSchema.parse(raw);
+    const evidenceIds = [
+      ...new Set(
+        p.evidence_feedback_ids
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (evidenceIds.length < 2) {
+      throw new Error(
+        `Emerging flag (${p.as_of_week_start}, ${p.store_id}, ${p.issue_type_id}) requires at least 2 distinct evidence feedback IDs.`,
+      );
+    }
+    parsed.push({
+      as_of_week_start: p.as_of_week_start,
+      store_code: p.store_id.toUpperCase(),
+      issue_type_id: p.issue_type_id as R5IssueTypeId,
+      confidence: Math.round(p.confidence * 1000) / 1000,
+      z_score: null,
+      footfall_rate: null,
+      evidence_feedback_ids: evidenceIds,
+      model_version: modelVersion,
+      is_synthetic: true,
+    });
+  }
+  return capFlagsPerWeek(parsed, R5_FLAG_BUDGET_PER_WEEK);
+}
+
 export interface R5ImportRpc {
   rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }>;
 }
@@ -187,6 +243,7 @@ export interface R5ImportSummary {
   weeksUpserted: number;
   feedbackUpserted: number;
   labelsUpserted: number;
+  flagsUpserted: number;
   inferredStoreMatches: number;
   batches: number;
 }
@@ -198,6 +255,7 @@ export async function importR5DatasetBatched(
     weeks: R5WeekRow[];
     feedback: R5RawFeedbackRow[];
     labels: R5TrainLabelRow[];
+    flags?: R5EmergingFlagRow[];
   },
   chunkSize = 500,
 ): Promise<R5ImportSummary> {
@@ -223,12 +281,20 @@ export async function importR5DatasetBatched(
     labelsUpserted += await call('r5_upsert_training_labels', payload.labels.slice(i, i + chunkSize));
   }
 
+  let flagsUpserted = 0;
+  const flagRows = payload.flags ?? [];
+  for (let i = 0; i < flagRows.length; i += chunkSize) {
+    batches++;
+    flagsUpserted += await call('r5_upsert_flags', flagRows.slice(i, i + chunkSize));
+  }
+
   const inferredStoreMatches = payload.feedback.filter((f) => !f.raw_store_id && !!f.inferred_store_code).length;
   return {
     storesUpserted,
     weeksUpserted,
     feedbackUpserted,
     labelsUpserted,
+    flagsUpserted,
     inferredStoreMatches,
     batches,
   };

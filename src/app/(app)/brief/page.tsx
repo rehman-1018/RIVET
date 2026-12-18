@@ -15,6 +15,7 @@ import {
 } from '@/lib/brief';
 import { getTaxonomyEntry } from '@/lib/r5-taxonomy';
 import { classifyR5Feedback } from '@/lib/r5-classifier';
+import { loadR5EmergingFlags, resolveDefaultBriefWeek } from '@/lib/r5-flags';
 import { ACTIVE_STATUSES } from '@/lib/filters';
 import { PageHeader, PriorityBadge, SeverityBadge, StatusPill, EmptyState, ErrorPanel } from '@/components/ui';
 import { AccessDeniedPanel } from '@/components/AccessDeniedPanel';
@@ -116,22 +117,14 @@ export default async function Brief(props: { searchParams: Promise<Record<string
       .map(([name, v]) => ({ name, ...v }));
 
     availableWeeks = ((weeksRes.data ?? []) as { week_start: string; week_end: string }[]);
-    if (!activeWeek) {
-      if (availableWeeks.length) {
-        activeWeek = availableWeeks[0].week_start;
-      } else {
-        const latestRes = await sb.from('feedback').select('timestamp').order('timestamp', { ascending: false }).limit(1);
-        const latestTs = (latestRes.data?.[0] as { timestamp?: string } | undefined)?.timestamp;
-        activeWeek = latestTs ? mondayIsoOf(latestTs) : mondayIsoOf(new Date());
-      }
-    }
+    activeWeek = await resolveDefaultBriefWeek(sb, reqWeek);
 
     // Load feedback within strictly [prevWeekStart, weekEnd] for this brief
     const curStartMs = Date.parse(`${activeWeek}T00:00:00Z`);
     const prevStartIso = new Date(curStartMs - 7 * 864e5).toISOString();
     const curEndIso = new Date(curStartMs + 7 * 864e5 - 1).toISOString();
 
-    const [fbRes, flagsRes] = await Promise.all([
+    const [fbRes, r5Flags] = await Promise.all([
       sb
         .from('feedback')
         .select('id,external_id,original_text,channel,timestamp,issue_type_id,severity,actionable_flag,rating,stores!feedback_store_id_fkey(store_code,store_name,region)')
@@ -139,11 +132,7 @@ export default async function Brief(props: { searchParams: Promise<Record<string
         .lte('timestamp', curEndIso)
         .order('timestamp', { ascending: false })
         .limit(3000),
-      sb
-        .from('r5_emerging_flags')
-        .select('as_of_week_start,store_code,issue_type_id,confidence,evidence_feedback_ids,stores(store_name,region)')
-        .eq('as_of_week_start', activeWeek)
-        .limit(50),
+      loadR5EmergingFlags(sb, { weekStart: activeWeek, stores: visibleStores, limit: 50 }),
     ]);
 
     interface BriefPageFeedbackRow {
@@ -160,14 +149,6 @@ export default async function Brief(props: { searchParams: Promise<Record<string
         | { store_code: string; store_name: string; region: string }
         | { store_code: string; store_name: string; region: string }[]
         | null;
-    }
-    interface BriefPageFlagRow {
-      as_of_week_start: string;
-      store_code: string;
-      issue_type_id: string;
-      confidence: number | null;
-      evidence_feedback_ids: string[] | null;
-      stores: { store_name: string; region: string } | { store_name: string; region: string }[] | null;
     }
 
     const fbInputs: WeeklyFeedbackInput[] = [];
@@ -195,19 +176,16 @@ export default async function Brief(props: { searchParams: Promise<Record<string
       });
     }
 
-    const flagInputs: WeeklyFlagInput[] = ((flagsRes.data ?? []) as BriefPageFlagRow[])
-      .map((fl) => {
-        const st = Array.isArray(fl.stores) ? fl.stores[0] : fl.stores;
-        return {
-          as_of_week_start: fl.as_of_week_start,
-          store_code: fl.store_code,
-          store_name: st?.store_name ?? fl.store_code,
-          region: st?.region ?? '',
-          issue_type_id: fl.issue_type_id,
-          confidence: Number(fl.confidence ?? 0.5),
-          evidence_feedback_ids: (fl.evidence_feedback_ids ?? []) as string[],
-        };
-      })
+    const flagInputs: WeeklyFlagInput[] = r5Flags
+      .map((fl) => ({
+        as_of_week_start: fl.as_of_week_start,
+        store_code: fl.store_code,
+        store_name: fl.store_name,
+        region: fl.region,
+        issue_type_id: fl.issue_type_id,
+        confidence: fl.confidence,
+        evidence_feedback_ids: fl.evidence_feedback_ids,
+      }))
       .filter((fl) => !!fl.region);
 
     const regionsToBuild = effectiveRegionFilter ? [effectiveRegionFilter] : allowedRegions;

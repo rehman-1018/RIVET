@@ -5,11 +5,13 @@ import { parseFilters } from '@/lib/filters';
 import { CATEGORIES, type Category } from '@/engine';
 import { applySignalFilters, paginate, loadEvidence, RECOMMENDATION } from '@/lib/signals';
 import { getCategoryLabel } from '@/lib/category-labels';
+import { getTaxonomyEntry } from '@/lib/r5-taxonomy';
+import { loadR5EmergingFlags } from '@/lib/r5-flags';
 import { qs } from '@/lib/qs';
 import { PageHeader, SeverityBadge, StatusPill, EmptyState, ErrorPanel, fmtHours, fmtDateTime } from '@/components/ui';
 import { AccessDeniedPanel } from '@/components/AccessDeniedPanel';
 import { getServerTranslations } from '@/lib/i18n-server';
-import { localizeRecommendedAction } from '@/lib/i18n/localize-data';
+import { localizeIncidentTitle, localizeRecommendedAction, localizeStoreName } from '@/lib/i18n/localize-data';
 import { LocValue } from '@/components/Loc';
 import { WorkflowJourneyStrip, NextStepBanner } from '@/components/WorkflowGuide';
 import { currentUser, can, validateRequestedScope } from '@/lib/permissions';
@@ -20,7 +22,7 @@ import { InspectSignalButton, SignalAnomalyChart, SignalInspectorPanel, type Sig
 import { SignalsClosedLoopSection } from '@/components/ClosedLoopPanels';
 import { AsyncAiBriefPanel } from '@/components/AsyncAiBriefPanel';
 import { loadClosedLoopBatchSummaries, loadCrossStoreAdvisories, loadOperationalRiskWatch } from '@/lib/closed-loop/repo';
-import { Radar, Lightbulb, Layers, Clock3, Activity } from 'lucide-react';
+import { Radar, Radio, Lightbulb, Layers, Clock3, Activity } from 'lucide-react';
 import { ListFilters } from '@/components/ListFilters';
 import { Pager } from '@/components/Pager';
 
@@ -56,13 +58,14 @@ export default async function SignalWatch(props: { searchParams: Promise<Record<
     const rawIncidents = await loadIncidents(sb, f, undefined, true);
     const all = applySignalFilters(rawIncidents, f);
     const pg = paginate(all, f.page);
-    const [evidence, clSummaries, riskWatch, advisories] = await Promise.all([
+    const [evidence, clSummaries, riskWatch, advisories, r5Flags] = await Promise.all([
       loadEvidence(sb, pg.rows.map((r) => r.id)),
       loadClosedLoopBatchSummaries(sb, pg.rows.map((r) => r.id)),
       loadOperationalRiskWatch(sb, { region: f.region, storeCode: f.store }),
       loadCrossStoreAdvisories(sb),
+      loadR5EmergingFlags(sb, { store: f.store, region: f.region, category: f.category, stores: authStores, limit: 75 }),
     ]);
-    data = { all, ...pg, evidence, clSummaries, riskWatch, advisories };
+    data = { all, ...pg, evidence, clSummaries, riskWatch, advisories, r5Flags };
   } catch (e) {
     return (
       <>
@@ -172,6 +175,68 @@ export default async function SignalWatch(props: { searchParams: Promise<Record<
 
       {/* Pre-Incident Risk Watch & Multi-Store Patterns */}
       <SignalsClosedLoopSection riskWatch={data.riskWatch} advisories={data.advisories} locale={locale} />
+
+      {/* Persisted R5 Weekly Emerging Flags (causal <= 3 flags/week budget) */}
+      {data.r5Flags.length > 0 && (
+        <section data-testid="r5-emerging-flags" className="panel reveal mb-4 border-amber/40 bg-amber/5 p-5" aria-label={tr.dashboard.emergingSignalsTitle}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="eyebrow flex items-center gap-1.5 text-ambertext">
+                <Radio className="h-3.5 w-3.5" aria-hidden />
+                {tr.dashboard.emergingSignalsTitle} ({data.r5Flags.length})
+              </div>
+              <h2 className="panel-title mt-0.5">{tr.brief.emergingFlags.replace(/:\s*$/, '')}</h2>
+            </div>
+            <Link href={`/brief?week=${data.r5Flags[0].as_of_week_start}`} className="btn-ghost !text-[12px]">
+              {tr.navLabels['/brief']}
+            </Link>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {data.r5Flags.slice(0, 12).map((fl) => {
+              const tax = getTaxonomyEntry(fl.issue_type_id);
+              return (
+                <article key={fl.id} className="rounded-lg border border-line bg-surface p-3.5 text-[12.5px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-bold text-cobalttext">
+                      {fl.issue_type_id}
+                    </span>
+                    <span className="rounded-full border border-amber/40 bg-amber/15 px-2 py-0.5 text-[10.5px] font-bold text-ambertext">
+                      {Math.round(fl.confidence * 100)}%
+                      {fl.z_score !== null ? ` · ${fl.z_score.toFixed(1)}σ` : ''}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-bold text-ink">
+                    {localizeIncidentTitle(tax?.issue_type ?? fl.issue_type_id, locale)}
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] text-slate">
+                    {localizeStoreName(fl.store_name, locale)} ({fl.store_code})
+                    {fl.region ? ` · ${tr.regions[fl.region] ?? fl.region}` : ''} · {fl.as_of_week_start}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    {fl.evidence_feedback_ids.slice(0, 4).map((evId) => (
+                      <code key={evId} className="rounded border border-line bg-elevated px-1.5 py-0.5 font-mono text-[10.5px] text-ink">
+                        {evId}
+                      </code>
+                    ))}
+                    {fl.evidence_feedback_ids.length > 4 && (
+                      <span className="text-[10.5px] text-slate">+{fl.evidence_feedback_ids.length - 4}</span>
+                    )}
+                  </div>
+                  <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2 text-[11.5px]">
+                    <Link href={`/brief?week=${fl.as_of_week_start}${fl.region ? `&region=${encodeURIComponent(fl.region)}` : ''}`} className="font-semibold text-cobalttext hover:underline">
+                      {tr.navLabels['/brief']}
+                    </Link>
+                    <span className="text-line">·</span>
+                    <Link href={`/incidents?store=${encodeURIComponent(fl.store_code)}`} className="font-semibold text-ink hover:underline">
+                      {tr.navLabels['/incidents']}
+                    </Link>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Anomaly Monitoring Chart */}
       <section className="panel reveal mb-4 p-5" aria-label={tr.signals.chartTitle}>
